@@ -75,7 +75,8 @@ export async function collectNotes(app: App, folders: readonly string[], exportF
       continue;
     }
     const content = await readUtf8(app, file);
-    if (content === null) {
+    // Pas d'UTF-8 valide, ou caractère nul (refusé par la base) : exclue.
+    if (content === null || content.includes("\u0000")) {
       result.rejected.push({ path, reason: "encodage" });
       continue;
     }

@@ -2,6 +2,7 @@ import { Notice, Platform, Plugin } from "obsidian";
 import { ApiClient, ApiError, NotConnectedError, TokenStore } from "./api";
 import { Association, PROTOCOL_ACTION } from "./auth";
 import { PreviewModal } from "./preview-modal";
+import { plural } from "./plural";
 import { ConnectorSettingTab } from "./settings-tab";
 import { defaultData, withHistory, type ConnectorData, type HistoryEntry } from "./settings";
 import { exportNotes, importNotes, preview, type Context } from "./transfer";
@@ -132,7 +133,7 @@ export default class ConnectorPlugin extends Plugin {
       const notice = new Notice("Espace Chercheur : import en cours…", 0);
       const report = await importNotes(this.context(), (done, total) => notice.setMessage(`Espace Chercheur : import ${done}/${total}…`));
       notice.hide();
-      const summary = `Import : ${report.created} créées, ${report.updated} mises à jour, ${report.unchanged} identiques, ${report.conflicts.length} conflits, ${report.rejected.length} exclues.`;
+      const summary = `Import : ${plural(report.created, "créée")}, ${plural(report.updated, "mise à jour", "mises à jour")}, ${plural(report.unchanged, "identique")}, ${plural(report.conflicts.length, "conflit")}, ${plural(report.rejected.length, "exclue")}.`;
       await this.record("import", summary);
       new Notice(report.conflicts.length > 0 ? `${summary} Notes en conflit : ${report.conflicts.slice(0, 5).join(", ")}.` : summary, 10000);
     });
@@ -141,9 +142,9 @@ export default class ConnectorPlugin extends Plugin {
   async runExport(restart: boolean) {
     await this.exclusive(async () => {
       const report = await exportNotes(this.context(), restart);
-      const summary = `Export dans « ${this.data.exportFolder} » : ${report.created} créées, ${report.updated} mises à jour, ${report.unchanged} identiques, ${report.conflicts.length} copies modifiées localement laissées intactes.`;
+      const summary = `Export dans « ${this.data.exportFolder} » : ${plural(report.created, "créée")}, ${plural(report.updated, "mise à jour", "mises à jour")}, ${plural(report.unchanged, "identique")}, ${plural(report.conflicts.length, "copie modifiée localement laissée intacte", "copies modifiées localement laissées intactes")}.`;
       await this.record("export", summary);
-      new Notice(summary, 10000);
+      new Notice(report.conflicts.length > 0 ? `${summary} Copies concernées : ${report.conflicts.slice(0, 5).join(", ")}.` : summary, 10000);
     });
   }
 }

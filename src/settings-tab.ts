@@ -81,11 +81,21 @@ export class ConnectorSettingTab extends PluginSettingTab {
     const folders = this.candidateFolders();
     if (folders.length === 0) containerEl.createEl("p", { text: "Aucun dossier dans ce Vault." });
     for (const folder of folders) {
-      new Setting(containerEl).setName(folder).addToggle((toggle) =>
-        toggle.setValue(data.folders.includes(folder)).onChange(async (on) => {
-          data.folders = on ? [...new Set([...data.folders, folder])].sort() : data.folders.filter((item) => item !== folder);
-          await this.plugin.saveSettings();
-        }),
+      // Un sous-dossier d'un dossier coché est déjà inclus : affiché comme tel.
+      const parent = data.folders.find((item) => item !== folder && folder.startsWith(`${item}/`));
+      const setting = new Setting(containerEl).setName(folder);
+      if (parent) setting.setDesc(`Inclus avec « ${parent} ».`);
+      setting.addToggle((toggle) =>
+        toggle
+          .setValue(parent !== undefined || data.folders.includes(folder))
+          .setDisabled(parent !== undefined)
+          .onChange(async (on) => {
+            data.folders = on
+              ? [...data.folders.filter((item) => !item.startsWith(`${folder}/`)), folder].sort()
+              : data.folders.filter((item) => item !== folder);
+            await this.plugin.saveSettings();
+            this.display();
+          }),
       );
     }
 

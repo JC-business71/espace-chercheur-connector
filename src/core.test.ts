@@ -79,3 +79,12 @@ describe("export manuel", () => {
     expect(decideExport("b", null, "r")).toBe("conflict");
   });
 });
+
+describe("accords", () => {
+  it("0 et 1 au singulier, pluriel à partir de 2", async () => {
+    const { plural } = await import("./plural");
+    expect(plural(0, "note")).toBe("0 note");
+    expect(plural(1, "copie modifiée", "copies modifiées")).toBe("1 copie modifiée");
+    expect(plural(3, "mise à jour", "mises à jour")).toBe("3 mises à jour");
+  });
+});
