@@ -83,6 +83,13 @@ export async function sendQueue(ctx: Context, allowMassDelete: boolean): Promise
         done.add(op); // Déjà à jour (pas de boucle d'envoi).
         continue;
       }
+      // Déjà en conflit avec ce même contenu : le serveur l'a ; le renvoyer
+      // rouvrirait un conflit juste après sa résolution dans Espace Chercheur.
+      const noteId = ctx.data.synced[op.path]?.noteId;
+      if (noteId && ctx.data.conflictHashes[noteId] === hash) {
+        done.add(op);
+        continue;
+      }
       // Contenu changé depuis une tentative précédente : nouvelle clé.
       if (entry.op.hash !== undefined && entry.op.hash !== hash) entry.op.key = newKey();
       entry.op.hash = hash;

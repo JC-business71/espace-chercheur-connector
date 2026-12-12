@@ -30,7 +30,9 @@ export type IncomingAction =
   /** Ne plus suivre la note : le fichier local, modifié, est gardé. */
   | { kind: "forget"; path: string }
   /** Modifiée des deux côtés : fichier intact, copie du contenu reçu à côté. */
-  | { kind: "conflict"; path: string };
+  | { kind: "conflict"; path: string }
+  /** Conflit ouvert (signalé à l'envoi) : copie de la version d'Espace Chercheur, une fois. */
+  | { kind: "copy"; path: string };
 
 export type IncomingInput = {
   remote: RemoteNote;
@@ -41,10 +43,12 @@ export type IncomingInput = {
   pending: boolean;
   /** Conflit connu du plugin : empreinte locale au moment du conflit. */
   conflictHash: string | null;
+  /** La copie de conflit a déjà été écrite pour ce conflit. */
+  copied: boolean;
   inScope: boolean;
 };
 
-export function planIncoming({ remote, known, localHash, pending, conflictHash, inScope }: IncomingInput): IncomingAction {
+export function planIncoming({ remote, known, localHash, pending, conflictHash, copied, inScope }: IncomingInput): IncomingAction {
   const path = known?.path ?? remote.relative_path;
   if (!inScope) return known && remote.deleted ? { kind: "forget", path } : { kind: "skip" };
 
@@ -55,8 +59,9 @@ export function planIncoming({ remote, known, localHash, pending, conflictHash, 
     return { kind: "trash", path };
   }
 
-  // Conflit ouvert : on attend la résolution dans Espace Chercheur.
-  if (remote.open_conflict) return { kind: "skip" };
+  // Conflit ouvert : on attend la résolution dans Espace Chercheur ; la
+  // version d'Espace Chercheur est montrée une fois, dans une copie.
+  if (remote.open_conflict) return copied || remote.content === null ? { kind: "skip" } : { kind: "copy", path };
   // Renommage local pas encore envoyé : la note sera reçue au passage suivant.
   if (known && known.path !== remote.relative_path) return { kind: "skip" };
 

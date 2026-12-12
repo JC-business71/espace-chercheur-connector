@@ -5,7 +5,7 @@ const remote = (over: Partial<RemoteNote> = {}): RemoteNote => ({
   id: "n1", relative_path: "R/a.md", content: "B", content_hash: "hB", version: 3, change_seq: 9, deleted: false, open_conflict: false, ...over,
 });
 const input = (over: Partial<IncomingInput> = {}): IncomingInput => ({
-  remote: remote(), known: { path: "R/a.md", version: 2, hash: "hA" }, localHash: "hA", pending: false, conflictHash: null, inScope: true, ...over,
+  remote: remote(), known: { path: "R/a.md", version: 2, hash: "hA" }, localHash: "hA", pending: false, conflictHash: null, copied: false, inScope: true, ...over,
 });
 
 describe("réception d'une note modifiée dans Espace Chercheur", () => {
@@ -23,8 +23,9 @@ describe("réception d'une note modifiée dans Espace Chercheur", () => {
     expect(planIncoming(input({ pending: true }))).toEqual({ kind: "conflict", path: "R/a.md" });
     expect(planIncoming(input({ known: null, localHash: "hC" }))).toEqual({ kind: "conflict", path: "R/a.md" });
   });
-  it("conflit ouvert : on attend ; hors des dossiers choisis : rien", () => {
-    expect(planIncoming(input({ remote: remote({ open_conflict: true }) }))).toEqual({ kind: "skip" });
+  it("conflit ouvert : copie de la version d'Espace Chercheur une seule fois, puis on attend ; hors des dossiers : rien", () => {
+    expect(planIncoming(input({ remote: remote({ open_conflict: true }) }))).toEqual({ kind: "copy", path: "R/a.md" });
+    expect(planIncoming(input({ remote: remote({ open_conflict: true }), copied: true }))).toEqual({ kind: "skip" });
     expect(planIncoming(input({ inScope: false }))).toEqual({ kind: "skip" });
   });
   it("note restaurée (fichier absent, inconnue) : créée ; supprimée localement : rien", () => {

@@ -47,6 +47,8 @@ export type ConnectorData = {
   pullCursor: number;
   /** Conflits connus : empreinte du fichier local au moment du conflit, par note. */
   conflictHashes: Record<string, string>;
+  /** Conflits pour lesquels la copie « (conflit Espace Chercheur …) » existe déjà. */
+  conflictCopied: Record<string, boolean>;
   /** Dossiers et politique déjà transmis au serveur (évite un appel à chaque envoi). */
   foldersSent: string | null;
   history: HistoryEntry[];
@@ -77,6 +79,7 @@ export function defaultData(vaultKey: string): ConnectorData {
     receive: false,
     pullCursor: 0,
     conflictHashes: {},
+    conflictCopied: {},
     foldersSent: null,
     history: [],
   };

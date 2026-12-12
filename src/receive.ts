@@ -38,6 +38,7 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
     localHash,
     pending,
     conflictHash: ctx.data.conflictHashes[remote.id] ?? null,
+    copied: ctx.data.conflictCopied[remote.id] === true,
     inScope: noteInScope(ctx.app, ctx.data, remote.relative_path),
   });
   const remember = () => {
@@ -49,7 +50,7 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
       return;
     case "adopt":
       remember();
-      delete ctx.data.conflictHashes[remote.id];
+      settle(ctx, remote.id, action.path);
       return;
     case "forget":
       delete ctx.data.synced[action.path];
@@ -68,7 +69,7 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
       if (slash > 0) await ensureFolder(ctx.app, action.path.slice(0, slash));
       remember();
       await ctx.app.vault.create(action.path, remote.content);
-      delete ctx.data.conflictHashes[remote.id];
+      settle(ctx, remote.id, action.path);
       report.created.push(action.path);
       return;
     }
@@ -90,7 +91,7 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
         else delete ctx.data.synced[action.path];
         return;
       }
-      delete ctx.data.conflictHashes[remote.id];
+      settle(ctx, remote.id, action.path);
       report.written.push(action.path);
       return;
     }
@@ -98,13 +99,31 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
       if (remote.content === null || localHash === null) return;
       const exists = (candidate: string) => ctx.app.vault.getAbstractFileByPath(candidate) !== null;
       await ctx.app.vault.create(copyPath(action.path, "conflit", new Date(), exists), remote.content);
-      ctx.data.conflictHashes[remote.id] = localHash;
-      // Le serveur doit connaître la version d'Obsidian pour ouvrir le conflit.
+      ctx.data.conflictCopied[remote.id] = true;
+      // Le serveur doit connaître la version d'Obsidian pour ouvrir le conflit ;
+      // sa réponse enregistre l'empreinte du conflit (envoi suivant).
       ctx.data.queue = enqueueChange(ctx.data.queue, action.path, newKey);
       report.conflicts.push(action.path);
       return;
     }
+    case "copy": {
+      if (remote.content === null) return;
+      const exists = (candidate: string) => ctx.app.vault.getAbstractFileByPath(candidate) !== null;
+      const slash = action.path.lastIndexOf("/");
+      if (slash > 0) await ensureFolder(ctx.app, action.path.slice(0, slash));
+      await ctx.app.vault.create(copyPath(action.path, "conflit", new Date(), exists), remote.content);
+      ctx.data.conflictCopied[remote.id] = true;
+      report.conflicts.push(action.path);
+      return;
+    }
   }
+}
+
+/** Conflit terminé (version retenue appliquée) : plus d'état local. */
+function settle(ctx: Context, noteId: string, path: string) {
+  delete ctx.data.conflictHashes[noteId];
+  delete ctx.data.conflictCopied[noteId];
+  ctx.data.conflicts = ctx.data.conflicts.filter((entry) => entry !== path && !entry.startsWith(`${path} (`));
 }
 
 export async function receiveChanges(ctx: Context): Promise<ReceiveReport> {
