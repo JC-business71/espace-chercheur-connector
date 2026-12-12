@@ -1,6 +1,7 @@
 import { TFile, type App } from "obsidian";
 import { batches } from "./batch";
 import { collectNotes, nodeFs, readUtf8, staysInVault } from "./collect";
+import { isSyncCopy } from "./incoming";
 import { isInFolder, isInFolders, isSafeNotePath, MAX_NOTE_BYTES } from "./paths";
 import { randomToken, sha256Hex } from "./pkce";
 import type { ConnectorData } from "./settings";
@@ -21,6 +22,7 @@ export function noteInScope(app: App, data: ConnectorData, path: string): boolea
   return (
     path.endsWith(".md") &&
     isSafeNotePath(path) &&
+    !isSyncCopy(path) &&
     isInFolders(path, data.folders) &&
     !isInFolder(path, data.exportFolder) &&
     !isInFolder(path, app.vault.configDir)
@@ -116,7 +118,12 @@ export async function sendQueue(ctx: Context, allowMassDelete: boolean): Promise
       ctx.data.synced = applyResult(ctx.data.synced, op, result);
       if (result.status === "deleted") report.deleted += 1;
       else if (result.status === "kept") report.kept += 1;
-      else if (result.status === "conflict") report.conflicts.push(result.detail ? `${op.path} (${CONFLICT_DETAIL[result.detail] ?? result.detail})` : op.path);
+      else if (result.status === "conflict") {
+        report.conflicts.push(result.detail ? `${op.path} (${CONFLICT_DETAIL[result.detail] ?? result.detail})` : op.path);
+        // Conflit de contenu enregistré par le serveur : empreinte locale gardée
+        // pour reconnaître, après la résolution, le fichier à remplacer.
+        if (op.kind === "upsert" && result.conflict_id && result.note_id && op.hash) ctx.data.conflictHashes[result.note_id] = op.hash;
+      }
       else if (result.status === "rejected") report.rejected.push(op.path);
       else report.succeeded.push(op.path);
       done.add(op);

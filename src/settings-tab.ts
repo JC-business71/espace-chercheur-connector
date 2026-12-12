@@ -126,6 +126,20 @@ export class ConnectorSettingTab extends PluginSettingTab {
           }),
       );
     new Setting(containerEl)
+      .setName("Recevoir les modifications d'Espace Chercheur")
+      .setDesc(
+        "Synchronisation dans les deux sens : les notes modifiées ou mises à la corbeille dans Espace Chercheur sont appliquées ici (au plus toutes les 5 minutes, et avec « Synchroniser maintenant »). Un fichier modifié ici n'est jamais écrasé : une copie « (conflit Espace Chercheur …) » apparaît à côté. Nécessite l'envoi automatique.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(data.receive)
+          .setDisabled(!connected || !data.autoSync)
+          .onChange(async (on) => {
+            await this.plugin.setReceive(on);
+            this.display();
+          }),
+      );
+    new Setting(containerEl)
       .setName("Note supprimée dans Obsidian")
       .setDesc("Ce que devient sa version dans Espace Chercheur. Au-delà de 20 suppressions d'un coup, une confirmation est demandée.")
       .addDropdown((dropdown) =>
@@ -148,11 +162,14 @@ export class ConnectorSettingTab extends PluginSettingTab {
           this.display();
         }),
     );
-    if (data.conflicts.length > 0) {
-      containerEl.createEl("p", {
-        cls: "setting-item-description",
-        text: `Notes en conflit (rien n'a été écrasé ; leur résolution arrive dans une prochaine version) : ${data.conflicts.slice(0, 10).join(", ")}.`,
-      });
+    const conflicted = Object.keys(data.conflictHashes).length;
+    if (conflicted > 0 || data.conflicts.length > 0) {
+      new Setting(containerEl)
+        .setName("Conflits")
+        .setDesc(
+          `Notes modifiées des deux côtés : rien n'a été écrasé. Choisissez la version à garder dans Espace Chercheur ; elle arrivera ici à la synchronisation suivante.${data.conflicts.length > 0 ? ` Dernières notes concernées : ${data.conflicts.slice(0, 5).join(", ")}.` : ""}`,
+        )
+        .addButton((button) => button.setButtonText("Résoudre dans Espace Chercheur").onClick(() => this.plugin.openConflicts()));
     }
 
     new Setting(containerEl).setName("Actions").setHeading();

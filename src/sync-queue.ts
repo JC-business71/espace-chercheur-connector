@@ -132,6 +132,7 @@ export type ServerResult = {
   version?: number;
   detail?: string;
   reason?: string;
+  conflict_id?: string;
 };
 
 /** Met à jour l'état local après la réponse du serveur. Renvoie le nouvel état. */

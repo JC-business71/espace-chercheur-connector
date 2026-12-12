@@ -11,7 +11,7 @@ export type PendingOperation = { path: string; hash: string; key: string; baseVe
 
 export type HistoryEntry = {
   at: string;
-  kind: "connexion" | "deconnexion" | "import" | "export" | "envoi";
+  kind: "connexion" | "deconnexion" | "import" | "export" | "envoi" | "reception";
   summary: string;
 };
 
@@ -41,6 +41,12 @@ export type ConnectorData = {
   lastError: string | null;
   /** Notes en conflit au dernier envoi (rien n'a été écrasé). */
   conflicts: string[];
+  /** Réception des modifications faites dans Espace Chercheur (deux sens), désactivée par défaut. */
+  receive: boolean;
+  /** Curseur de réception (numéro de changement du serveur). */
+  pullCursor: number;
+  /** Conflits connus : empreinte du fichier local au moment du conflit, par note. */
+  conflictHashes: Record<string, string>;
   /** Dossiers et politique déjà transmis au serveur (évite un appel à chaque envoi). */
   foldersSent: string | null;
   history: HistoryEntry[];
@@ -68,6 +74,9 @@ export function defaultData(vaultKey: string): ConnectorData {
     lastSyncAt: null,
     lastError: null,
     conflicts: [],
+    receive: false,
+    pullCursor: 0,
+    conflictHashes: {},
     foldersSent: null,
     history: [],
   };

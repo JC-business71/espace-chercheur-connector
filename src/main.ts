@@ -3,20 +3,25 @@ import { ApiClient, ApiError, NotConnectedError, TokenStore } from "./api";
 import { Association, PROTOCOL_ACTION } from "./auth";
 import { dropDeletions, newKey, noteInScope, reconcileVault, sendQueue, type SendReport } from "./auto-sync";
 import { MassDeleteModal } from "./mass-delete-modal";
+import { receiveChanges, type ReceiveReport } from "./receive";
 import { PreviewModal } from "./preview-modal";
 import { plural } from "./plural";
 import { ConnectorSettingTab } from "./settings-tab";
 import { defaultData, withHistory, type ConnectorData, type HistoryEntry } from "./settings";
 import { enqueueChange, enqueueDelete, enqueueRename } from "./sync-queue";
-import { exportNotes, importNotes, preview, type Context } from "./transfer";
+import { ensureVault, exportNotes, importNotes, preview, type Context } from "./transfer";
 
 // Espace Chercheur Connector — phase A (jalon J2) : association du compte,
 // choix des dossiers, aperçu, import et export manuels. Phase B (jalon J3a) :
 // envoi automatique, optionnel, des modifications, renommages et suppressions
-// des dossiers choisis. Aucune télémétrie.
+// des dossiers choisis. Phase C (jalon J3b) : réception, optionnelle, des
+// modifications faites dans Espace Chercheur, conflits signalés par une copie,
+// résolus dans Espace Chercheur. Aucune télémétrie.
 
 const SEND_DELAY_MS = 10_000;
 const RETRY_INTERVAL_MS = 5 * 60_000;
+/** Réception au plus une fois par minute pendant l'envoi automatique (limite de requêtes). */
+const PULL_MIN_INTERVAL_MS = 60_000;
 const TIME = new Intl.DateTimeFormat("fr-FR", { timeStyle: "short" });
 
 export default class ConnectorPlugin extends Plugin {
@@ -31,6 +36,7 @@ export default class ConnectorPlugin extends Plugin {
   private needsReconcile = false;
   /** Suppressions massives en attente de confirmation. */
   private massPending = false;
+  private lastPullAt = 0;
   private readonly scheduleSend = debounce(() => void this.sendCycle(false), SEND_DELAY_MS, true);
 
   override async onload() {
@@ -66,6 +72,7 @@ export default class ConnectorPlugin extends Plugin {
     this.addCommand({ id: "export", name: "Exporter depuis Espace Chercheur", callback: () => this.runExport(false) });
     this.addCommand({ id: "export-all", name: "Tout réexporter depuis Espace Chercheur", callback: () => this.runExport(true) });
     this.addCommand({ id: "sync-now", name: "Synchroniser maintenant", callback: () => this.syncNow() });
+    this.addCommand({ id: "open-conflicts", name: "Résoudre les conflits dans Espace Chercheur", callback: () => this.openConflicts() });
 
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass("mod-clickable");
@@ -87,7 +94,7 @@ export default class ConnectorPlugin extends Plugin {
     });
     this.registerInterval(
       window.setInterval(() => {
-        if (this.data.autoSync && this.data.queue.length > 0) void this.sendCycle(false);
+        if (this.data.autoSync && (this.data.queue.length > 0 || this.data.receive)) void this.sendCycle(false);
       }, RETRY_INTERVAL_MS),
     );
   }
@@ -228,6 +235,9 @@ export default class ConnectorPlugin extends Plugin {
   /** Active ou coupe l'envoi automatique (réglages). */
   async setAutoSync(on: boolean) {
     this.data.autoSync = on;
+    // Sans envoi automatique, pas de réception : les notes redeviennent en
+    // lecture seule dans Espace Chercheur.
+    if (!on) this.data.receive = false;
     await this.saveSettings();
     if (on) {
       this.needsReconcile = true;
@@ -235,7 +245,34 @@ export default class ConnectorPlugin extends Plugin {
     } else {
       this.scheduleSend.cancel();
       this.updateStatus();
+      await this.pushFolderSettings();
     }
+  }
+
+  async setReceive(on: boolean) {
+    this.data.receive = on && this.data.autoSync;
+    await this.saveSettings();
+    if (this.data.receive) {
+      this.lastPullAt = 0;
+      void this.sendCycle(false);
+    } else {
+      await this.pushFolderSettings();
+    }
+    this.updateStatus();
+  }
+
+  /** Transmet sans attendre la direction et la politique (best effort). */
+  private async pushFolderSettings() {
+    if (!this.isConnected() || !this.data.vaultId) return;
+    try {
+      await ensureVault(this.context());
+    } catch {
+      // Hors ligne : renvoyé au prochain envoi (clé foldersSent différente).
+    }
+  }
+
+  openConflicts() {
+    window.open(`${this.data.serverUrl}/notes/obsidian`);
   }
 
   async syncNow() {
@@ -249,6 +286,7 @@ export default class ConnectorPlugin extends Plugin {
     }
     this.massPending = false;
     this.needsReconcile = true;
+    this.lastPullAt = 0;
     await this.sendCycle(true);
   }
 
@@ -264,12 +302,17 @@ export default class ConnectorPlugin extends Plugin {
     this.busy = true;
     this.updateStatus();
     let report: SendReport | "mass_delete" | null = null;
+    let received: ReceiveReport | null = null;
     try {
       if (this.needsReconcile) {
         await reconcileVault(this.context());
         this.needsReconcile = false;
       }
       report = await sendQueue(this.context(), allowMassDelete);
+      if (report !== "mass_delete" && this.data.receive && Date.now() - this.lastPullAt >= PULL_MIN_INTERVAL_MS) {
+        received = await receiveChanges(this.context());
+        this.lastPullAt = Date.now();
+      }
       this.data.lastError = null;
       if (report !== "mass_delete") this.data.lastSyncAt = new Date().toISOString();
     } catch (error) {
@@ -293,7 +336,26 @@ export default class ConnectorPlugin extends Plugin {
       return;
     }
     if (report) await this.recordSend(report, manual);
+    if (received) await this.recordReceive(received);
     this.updateStatus();
+  }
+
+  private async recordReceive(report: ReceiveReport) {
+    const parts: string[] = [];
+    if (report.written.length > 0) parts.push(plural(report.written.length, "mise à jour", "mises à jour"));
+    if (report.created.length > 0) parts.push(plural(report.created.length, "restaurée"));
+    if (report.trashed.length > 0) parts.push(plural(report.trashed.length, "mise à la corbeille du Vault", "mises à la corbeille du Vault"));
+    if (report.kept.length > 0) parts.push(plural(report.kept.length, "supprimée dans Espace Chercheur mais gardée (modifiée ici)", "supprimées dans Espace Chercheur mais gardées (modifiées ici)"));
+    if (report.conflicts.length > 0) parts.push(plural(report.conflicts.length, "conflit"));
+    if (parts.length === 0) return;
+    const summary = `Réception : ${parts.join(", ")}.`;
+    await this.record("reception", summary);
+    if (report.conflicts.length > 0) {
+      new Notice(
+        `Espace Chercheur — ${summary} Vos fichiers sont intacts ; une copie « (conflit Espace Chercheur …) » montre l'autre version. Résolvez dans Espace Chercheur (commande « Résoudre les conflits »). Notes : ${report.conflicts.slice(0, 5).join(", ")}.`,
+        15000,
+      );
+    }
   }
 
   private askMassDelete() {
@@ -346,7 +408,8 @@ export default class ConnectorPlugin extends Plugin {
     const pending = this.data.queue.length;
     if (this.data.lastError) return `Espace Chercheur : hors ligne${pending > 0 ? `, ${pending} en attente` : ""}`;
     if (pending > 0) return `Espace Chercheur : ${pending} en attente`;
-    if (this.data.conflicts.length > 0) return `Espace Chercheur : ${plural(this.data.conflicts.length, "conflit")}`;
+    const conflicts = Math.max(Object.keys(this.data.conflictHashes).length, this.data.conflicts.length);
+    if (conflicts > 0) return `Espace Chercheur : ${plural(conflicts, "conflit")}`;
     return this.data.lastSyncAt ? `Espace Chercheur : à jour · ${TIME.format(new Date(this.data.lastSyncAt))}` : "Espace Chercheur : à jour";
   }
 

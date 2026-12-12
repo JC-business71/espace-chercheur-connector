@@ -35,9 +35,10 @@ export async function ensureVault(ctx: Context): Promise<string> {
     await ctx.save();
   }
   // Dossiers et politique de suppression : renvoyés seulement s'ils ont changé.
-  const key = JSON.stringify([ctx.data.folders, ctx.data.deletePolicy]);
+  const direction = ctx.data.autoSync && ctx.data.receive ? "two_way" : "import_only";
+  const key = JSON.stringify([ctx.data.folders, ctx.data.deletePolicy, direction]);
   if (ctx.data.foldersSent !== key) {
-    await ctx.api.call("PUT", `/vaults/${ctx.data.vaultId}/folders`, { folders: ctx.data.folders, delete_policy: ctx.data.deletePolicy });
+    await ctx.api.call("PUT", `/vaults/${ctx.data.vaultId}/folders`, { folders: ctx.data.folders, delete_policy: ctx.data.deletePolicy, direction });
     ctx.data.foldersSent = key;
     await ctx.save();
   }
@@ -139,7 +140,7 @@ export async function importNotes(ctx: Context, onProgress: (done: number, total
 
 export type ExportReport = { created: number; updated: number; unchanged: number; conflicts: string[]; skipped: number };
 
-async function ensureFolder(app: App, folder: string) {
+export async function ensureFolder(app: App, folder: string) {
   const parts = folder.split("/");
   for (let i = 1; i <= parts.length; i += 1) {
     const path = parts.slice(0, i).join("/");

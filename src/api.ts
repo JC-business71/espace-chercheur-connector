@@ -97,7 +97,7 @@ export class ApiClient {
       const response = await requestUrl({
         url: this.url(path),
         method,
-        headers: { Authorization: `Bearer ${token}`, "X-Plugin-Version": "0.2.0" },
+        headers: { Authorization: `Bearer ${token}`, "X-Plugin-Version": "0.3.0" },
         contentType: body === undefined ? undefined : "application/json",
         body: body === undefined ? undefined : JSON.stringify(body),
         throw: false,

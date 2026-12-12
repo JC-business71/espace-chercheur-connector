@@ -1,5 +1,6 @@
 import { FileSystemAdapter, Platform, type App, type TFile } from "obsidian";
 import { isInFolder, isInFolders, isSafeNotePath, MAX_NOTE_BYTES } from "./paths";
+import { isSyncCopy } from "./incoming";
 import { sha256Hex } from "./pkce";
 
 // Notes des dossiers choisis, et SEULEMENT elles. Exclus : le dossier de
@@ -58,6 +59,8 @@ export async function collectNotes(app: App, folders: readonly string[], exportF
     if (!isInFolders(path, folders)) continue;
     if (isInFolder(path, configDir) || path.split("/").some((part) => part.startsWith("."))) continue;
     if (isInFolder(path, exportFolder)) continue;
+    // Copies de conflit et sauvegardes créées par le plugin : jamais envoyées.
+    if (isSyncCopy(path)) continue;
     if (file.extension !== "md") {
       result.unsupported.push(path);
       continue;
