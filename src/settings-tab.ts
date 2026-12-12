@@ -112,6 +112,49 @@ export class ConnectorSettingTab extends PluginSettingTab {
         }),
       );
 
+    new Setting(containerEl).setName("Envoi automatique").setHeading();
+    new Setting(containerEl)
+      .setName("Envoyer automatiquement")
+      .setDesc("Les notes modifiées, renommées ou supprimées dans les dossiers cochés sont envoyées 10 secondes après la dernière modification.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(data.autoSync)
+          .setDisabled(!connected || data.folders.length === 0)
+          .onChange(async (on) => {
+            await this.plugin.setAutoSync(on);
+            this.display();
+          }),
+      );
+    new Setting(containerEl)
+      .setName("Note supprimée dans Obsidian")
+      .setDesc("Ce que devient sa version dans Espace Chercheur. Au-delà de 20 suppressions d'un coup, une confirmation est demandée.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("keep_remote", "La garder dans Espace Chercheur")
+          .addOption("trash_remote", "La mettre à la corbeille (30 jours)")
+          .setValue(data.deletePolicy)
+          .onChange(async (value) => {
+            data.deletePolicy = value === "trash_remote" ? "trash_remote" : "keep_remote";
+            await this.plugin.saveSettings();
+          }),
+      );
+    const status = new Setting(containerEl).setName("État").setDesc(this.plugin.statusText().replace(/^Espace Chercheur : /, ""));
+    status.addButton((button) =>
+      button
+        .setButtonText("Synchroniser maintenant")
+        .setDisabled(!connected)
+        .onClick(async () => {
+          await this.plugin.syncNow();
+          this.display();
+        }),
+    );
+    if (data.conflicts.length > 0) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description",
+        text: `Notes en conflit (rien n'a été écrasé ; leur résolution arrive dans une prochaine version) : ${data.conflicts.slice(0, 10).join(", ")}.`,
+      });
+    }
+
     new Setting(containerEl).setName("Actions").setHeading();
     new Setting(containerEl)
       .setName("Importer")

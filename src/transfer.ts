@@ -34,7 +34,13 @@ export async function ensureVault(ctx: Context): Promise<string> {
     ctx.data.vaultId = vault.id;
     await ctx.save();
   }
-  await ctx.api.call("PUT", `/vaults/${ctx.data.vaultId}/folders`, { folders: ctx.data.folders });
+  // Dossiers et politique de suppression : renvoyés seulement s'ils ont changé.
+  const key = JSON.stringify([ctx.data.folders, ctx.data.deletePolicy]);
+  if (ctx.data.foldersSent !== key) {
+    await ctx.api.call("PUT", `/vaults/${ctx.data.vaultId}/folders`, { folders: ctx.data.folders, delete_policy: ctx.data.deletePolicy });
+    ctx.data.foldersSent = key;
+    await ctx.save();
+  }
   return ctx.data.vaultId;
 }
 

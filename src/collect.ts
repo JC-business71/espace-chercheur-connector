@@ -14,7 +14,7 @@ export type Collected = { notes: LocalNote[]; rejected: LocalRejection[]; unsupp
 type FsLike = { realpathSync(path: string): string };
 
 /** Module fs de Node, sur ordinateur seulement (absent sur mobile). */
-function nodeFs(): FsLike | null {
+export function nodeFs(): FsLike | null {
   if (!Platform.isDesktopApp) return null;
   const load = (globalThis as { require?: (id: string) => unknown }).require;
   try {
@@ -25,7 +25,7 @@ function nodeFs(): FsLike | null {
 }
 
 /** Faux si le fichier est un lien symbolique qui mène hors du Vault. */
-function staysInVault(app: App, path: string, fs: FsLike | null): boolean {
+export function staysInVault(app: App, path: string, fs: FsLike | null): boolean {
   const adapter = app.vault.adapter;
   if (!fs || !(adapter instanceof FileSystemAdapter)) return true;
   try {

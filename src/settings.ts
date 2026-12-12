@@ -2,13 +2,16 @@
 // Vault). AUCUN jeton ici : ils sont rangés dans SecretStorage (secrets.ts).
 // Aucun contenu de note non plus : chemins, empreintes et versions suffisent.
 
+import type { QueuedOp } from "./sync-queue";
+
 export type SyncedNote = { noteId: string; version: number; hash: string };
 export type ExportedNote = { hash: string; version: number };
+export type DeletePolicy = "keep_remote" | "trash_remote";
 export type PendingOperation = { path: string; hash: string; key: string; baseVersion: number | null };
 
 export type HistoryEntry = {
   at: string;
-  kind: "connexion" | "deconnexion" | "import" | "export";
+  kind: "connexion" | "deconnexion" | "import" | "export" | "envoi";
   summary: string;
 };
 
@@ -28,6 +31,18 @@ export type ConnectorData = {
   exportCursor: number;
   /** Import en cours : reprise après une coupure avec les mêmes clés. */
   pending: PendingOperation[];
+  /** Envoi automatique (phase B), désactivé par défaut. */
+  autoSync: boolean;
+  /** Note supprimée dans Obsidian : gardée (défaut) ou mise à la corbeille. */
+  deletePolicy: DeletePolicy;
+  /** Opérations en attente d'envoi (sans contenu), rejouables. */
+  queue: QueuedOp[];
+  lastSyncAt: string | null;
+  lastError: string | null;
+  /** Notes en conflit au dernier envoi (rien n'a été écrasé). */
+  conflicts: string[];
+  /** Dossiers et politique déjà transmis au serveur (évite un appel à chaque envoi). */
+  foldersSent: string | null;
   history: HistoryEntry[];
 };
 
@@ -47,6 +62,13 @@ export function defaultData(vaultKey: string): ConnectorData {
     exported: {},
     exportCursor: 0,
     pending: [],
+    autoSync: false,
+    deletePolicy: "keep_remote",
+    queue: [],
+    lastSyncAt: null,
+    lastError: null,
+    conflicts: [],
+    foldersSent: null,
     history: [],
   };
 }

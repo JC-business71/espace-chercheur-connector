@@ -1,15 +1,23 @@
-import { Notice, Platform, Plugin } from "obsidian";
+import { debounce, Notice, Platform, Plugin, TFile, TFolder, type TAbstractFile } from "obsidian";
 import { ApiClient, ApiError, NotConnectedError, TokenStore } from "./api";
 import { Association, PROTOCOL_ACTION } from "./auth";
+import { dropDeletions, newKey, noteInScope, reconcileVault, sendQueue, type SendReport } from "./auto-sync";
+import { MassDeleteModal } from "./mass-delete-modal";
 import { PreviewModal } from "./preview-modal";
 import { plural } from "./plural";
 import { ConnectorSettingTab } from "./settings-tab";
 import { defaultData, withHistory, type ConnectorData, type HistoryEntry } from "./settings";
+import { enqueueChange, enqueueDelete, enqueueRename } from "./sync-queue";
 import { exportNotes, importNotes, preview, type Context } from "./transfer";
 
-// Espace Chercheur Connector — phase A (audit 09, jalon J2) : association du
-// compte, choix des dossiers, aperçu, import et export manuels. Aucune
-// synchronisation automatique, aucune télémétrie.
+// Espace Chercheur Connector — phase A (jalon J2) : association du compte,
+// choix des dossiers, aperçu, import et export manuels. Phase B (jalon J3a) :
+// envoi automatique, optionnel, des modifications, renommages et suppressions
+// des dossiers choisis. Aucune télémétrie.
+
+const SEND_DELAY_MS = 10_000;
+const RETRY_INTERVAL_MS = 5 * 60_000;
+const TIME = new Intl.DateTimeFormat("fr-FR", { timeStyle: "short" });
 
 export default class ConnectorPlugin extends Plugin {
   data!: ConnectorData;
@@ -17,6 +25,13 @@ export default class ConnectorPlugin extends Plugin {
   private api!: ApiClient;
   private association!: Association;
   private busy = false;
+  private statusEl: HTMLElement | null = null;
+  /** Événements reçus pendant un envoi : appliqués après, dans l'ordre. */
+  private deferred: (() => void)[] = [];
+  private needsReconcile = false;
+  /** Suppressions massives en attente de confirmation. */
+  private massPending = false;
+  private readonly scheduleSend = debounce(() => void this.sendCycle(false), SEND_DELAY_MS, true);
 
   override async onload() {
     const stored = ((await this.loadData()) ?? {}) as Partial<ConnectorData>;
@@ -50,6 +65,35 @@ export default class ConnectorPlugin extends Plugin {
     this.addCommand({ id: "preview-import", name: "Aperçu puis import des dossiers choisis", callback: () => this.previewAndImport() });
     this.addCommand({ id: "export", name: "Exporter depuis Espace Chercheur", callback: () => this.runExport(false) });
     this.addCommand({ id: "export-all", name: "Tout réexporter depuis Espace Chercheur", callback: () => this.runExport(true) });
+    this.addCommand({ id: "sync-now", name: "Synchroniser maintenant", callback: () => this.syncNow() });
+
+    this.statusEl = this.addStatusBarItem();
+    this.statusEl.addClass("mod-clickable");
+    this.statusEl.setAttr("aria-label", "Espace Chercheur : synchroniser maintenant");
+    this.registerDomEvent(this.statusEl, "click", () => this.syncNow());
+    this.updateStatus();
+
+    // Après le chargement du Vault : sinon chaque fichier existant
+    // déclencherait un événement « create ».
+    this.app.workspace.onLayoutReady(() => {
+      this.registerEvent(this.app.vault.on("create", (file) => this.onVaultEvent(() => this.queueChange(file))));
+      this.registerEvent(this.app.vault.on("modify", (file) => this.onVaultEvent(() => this.queueChange(file))));
+      this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.onVaultEvent(() => this.queueRename(file, oldPath))));
+      this.registerEvent(this.app.vault.on("delete", (file) => this.onVaultEvent(() => this.queueDelete(file))));
+      if (this.data.autoSync && this.isConnected()) {
+        this.needsReconcile = true;
+        this.scheduleSend();
+      }
+    });
+    this.registerInterval(
+      window.setInterval(() => {
+        if (this.data.autoSync && this.data.queue.length > 0) void this.sendCycle(false);
+      }, RETRY_INTERVAL_MS),
+    );
+  }
+
+  override onunload() {
+    this.scheduleSend.cancel();
   }
 
   async saveSettings() {
@@ -67,6 +111,7 @@ export default class ConnectorPlugin extends Plugin {
   private async record(kind: HistoryEntry["kind"], summary: string) {
     this.data.history = withHistory(this.data.history, { kind, summary });
     await this.saveSettings();
+    this.updateStatus();
   }
 
   async connect() {
@@ -146,5 +191,166 @@ export default class ConnectorPlugin extends Plugin {
       await this.record("export", summary);
       new Notice(report.conflicts.length > 0 ? `${summary} Copies concernées : ${report.conflicts.slice(0, 5).join(", ")}.` : summary, 10000);
     });
+  }
+
+  // ——— Envoi automatique (phase B) ———
+
+  private onVaultEvent(apply: () => void) {
+    if (!this.data.autoSync) return;
+    if (this.busy) {
+      this.deferred.push(apply);
+      return;
+    }
+    apply();
+    void this.saveSettings();
+    this.updateStatus();
+    this.scheduleSend();
+  }
+
+  private inScope = (path: string) => noteInScope(this.app, this.data, path);
+
+  private queueChange(file: TAbstractFile) {
+    if (file instanceof TFile && this.inScope(file.path)) this.data.queue = enqueueChange(this.data.queue, file.path, newKey);
+  }
+
+  private queueRename(file: TAbstractFile, oldPath: string) {
+    // Dossier renommé : Obsidian signale aussi chaque note qu'il contient.
+    if (file instanceof TFile && (oldPath.endsWith(".md") || file.extension === "md")) {
+      this.data.queue = enqueueRename(this.data.queue, this.data.synced, oldPath, file.path, this.inScope, newKey);
+    }
+  }
+
+  private queueDelete(file: TAbstractFile) {
+    if (file instanceof TFolder) this.needsReconcile = true;
+    else if (file instanceof TFile && this.inScope(file.path)) this.data.queue = enqueueDelete(this.data.queue, this.data.synced, file.path, newKey);
+  }
+
+  /** Active ou coupe l'envoi automatique (réglages). */
+  async setAutoSync(on: boolean) {
+    this.data.autoSync = on;
+    await this.saveSettings();
+    if (on) {
+      this.needsReconcile = true;
+      void this.sendCycle(false);
+    } else {
+      this.scheduleSend.cancel();
+      this.updateStatus();
+    }
+  }
+
+  async syncNow() {
+    if (!this.isConnected()) {
+      new Notice("Connectez d'abord cet appareil à Espace Chercheur (réglages du plugin).");
+      return;
+    }
+    if (this.data.folders.length === 0) {
+      new Notice("Cochez d'abord au moins un dossier dans les réglages du plugin.");
+      return;
+    }
+    this.massPending = false;
+    this.needsReconcile = true;
+    await this.sendCycle(true);
+  }
+
+  /** Un cycle d'envoi : rapprochement si nécessaire, puis file d'attente. */
+  private async sendCycle(manual: boolean, allowMassDelete = false) {
+    if (!manual && (!this.data.autoSync || this.massPending)) return;
+    if (!this.isConnected() || this.data.folders.length === 0) return;
+    if (this.busy) {
+      if (manual) new Notice("Une opération Espace Chercheur est déjà en cours.");
+      else this.scheduleSend();
+      return;
+    }
+    this.busy = true;
+    this.updateStatus();
+    let report: SendReport | "mass_delete" | null = null;
+    try {
+      if (this.needsReconcile) {
+        await reconcileVault(this.context());
+        this.needsReconcile = false;
+      }
+      report = await sendQueue(this.context(), allowMassDelete);
+      this.data.lastError = null;
+      if (report !== "mass_delete") this.data.lastSyncAt = new Date().toISOString();
+    } catch (error) {
+      if (!(error instanceof NotConnectedError)) {
+        const code = error instanceof ApiError ? error.code : "network";
+        this.data.lastError = code === "network" ? "serveur injoignable" : code === "rate_limited" ? "trop de requêtes" : code;
+        if (manual) new Notice(`Espace Chercheur : envoi interrompu (${this.data.lastError}). Il reprendra automatiquement.`);
+      }
+    } finally {
+      this.busy = false;
+      const deferred = this.deferred.splice(0);
+      for (const apply of deferred) apply();
+      await this.saveSettings();
+      if (deferred.length > 0) this.scheduleSend();
+    }
+
+    if (report === "mass_delete") {
+      this.massPending = true;
+      this.updateStatus();
+      this.askMassDelete();
+      return;
+    }
+    if (report) await this.recordSend(report, manual);
+    this.updateStatus();
+  }
+
+  private askMassDelete() {
+    const paths = this.data.queue.filter((op) => op.kind === "delete").map((op) => op.path);
+    new MassDeleteModal(
+      this.app,
+      paths,
+      () => {
+        this.massPending = false;
+        void this.sendCycle(true, true);
+      },
+      () => {
+        this.massPending = false;
+        const kept = dropDeletions(this.data);
+        void this.record("envoi", `${plural(kept, "suppression annulée", "suppressions annulées")} : notes gardées dans Espace Chercheur.`);
+        void this.sendCycle(true);
+      },
+    ).open();
+  }
+
+  private async recordSend(report: SendReport, manual: boolean) {
+    // Conflits : gardés jusqu'à un envoi réussi de la même note.
+    const resolved = (entry: string) => report.succeeded.some((path) => entry === path || entry.startsWith(`${path} (`));
+    this.data.conflicts = [...new Set([...report.conflicts, ...this.data.conflicts.filter((entry) => !resolved(entry))])].slice(0, 50);
+    const total = report.succeeded.length + report.deleted + report.kept + report.conflicts.length + report.rejected.length;
+    if (total === 0) {
+      if (manual) new Notice(report.conflicts.length > 0 ? "Espace Chercheur : rien à envoyer, des conflits attendent." : "Espace Chercheur : tout est à jour.");
+      return;
+    }
+    const parts: string[] = [];
+    if (report.succeeded.length > 0) parts.push(plural(report.succeeded.length, "envoyée"));
+    if (report.deleted > 0) parts.push(plural(report.deleted, "mise à la corbeille", "mises à la corbeille"));
+    if (report.kept > 0) parts.push(plural(report.kept, "note supprimée gardée", "notes supprimées gardées") + " dans Espace Chercheur");
+    if (report.conflicts.length > 0) parts.push(plural(report.conflicts.length, "conflit"));
+    if (report.rejected.length > 0) parts.push(plural(report.rejected.length, "exclue"));
+    const summary = `Envoi automatique : ${parts.join(", ")}.`;
+    await this.record("envoi", summary);
+    if (manual || report.conflicts.length > 0 || report.rejected.length > 0) {
+      const details = [...report.conflicts, ...report.rejected].slice(0, 5).join(", ");
+      new Notice(details ? `Espace Chercheur — ${summary} Notes concernées : ${details}.` : `Espace Chercheur — ${summary}`, 10000);
+    }
+  }
+
+  /** Texte de la barre d'état : jamais de contenu, seulement des compteurs. */
+  statusText(): string {
+    if (!this.isConnected()) return "Espace Chercheur : non connecté";
+    if (this.busy) return "Espace Chercheur : envoi…";
+    if (this.massPending) return "Espace Chercheur : suppressions à confirmer";
+    if (!this.data.autoSync) return "Espace Chercheur : envoi manuel";
+    const pending = this.data.queue.length;
+    if (this.data.lastError) return `Espace Chercheur : hors ligne${pending > 0 ? `, ${pending} en attente` : ""}`;
+    if (pending > 0) return `Espace Chercheur : ${pending} en attente`;
+    if (this.data.conflicts.length > 0) return `Espace Chercheur : ${plural(this.data.conflicts.length, "conflit")}`;
+    return this.data.lastSyncAt ? `Espace Chercheur : à jour · ${TIME.format(new Date(this.data.lastSyncAt))}` : "Espace Chercheur : à jour";
+  }
+
+  private updateStatus() {
+    this.statusEl?.setText(this.statusText());
   }
 }
