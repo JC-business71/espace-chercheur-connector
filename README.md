@@ -2,7 +2,7 @@
 
 Plugin Obsidian qui relie des dossiers choisis d'un Vault à **Espace Chercheur**, l'espace numérique personnel des enseignants-chercheurs.
 
-> Version 0.2.0 — phase B (jalon J3a) : en plus de l'import et de l'export manuels, **envoi automatique** (optionnel, désactivé par défaut) des modifications, renommages et suppressions des dossiers choisis. La réception automatique et la résolution des conflits arrivent ensuite.
+> Version 0.4.0 — import et export manuels, **envoi automatique**, **réception** des modifications faites dans Espace Chercheur et **pièces jointes** citées par les notes. Les trois derniers sont optionnels et désactivés par défaut.
 
 ## Ce que fait le plugin
 
@@ -13,16 +13,17 @@ Plugin Obsidian qui relie des dossiers choisis d'un Vault à **Espace Chercheur*
 - **Envoi automatique** (à activer dans les réglages) : 10 secondes après la dernière modification, les notes modifiées, renommées ou déplacées des dossiers cochés sont envoyées. File d'attente conservée hors ligne et renvoyée au retour du réseau, sans doublon. Bouton et commande « Synchroniser maintenant », état dans la barre d'état.
 - **Suppressions** : par défaut, une note supprimée dans Obsidian est **gardée** dans Espace Chercheur. Option : la mettre à la corbeille d'Espace Chercheur (30 jours). Au-delà de 20 suppressions d'un coup, une confirmation est demandée. Une note sortie des dossiers cochés compte comme supprimée ; décocher un dossier ne supprime rien.
 - **Export manuel** : copie des notes d'Espace Chercheur dans un dossier dédié du Vault (par défaut « Espace Chercheur »). Une copie modifiée localement n'est jamais écrasée.
-- **Aucune résolution silencieuse de conflit** : une note modifiée des deux côtés est signalée et laissée intacte.
-
-Les fichiers non pris en charge (images, PDF, canvas…) sont signalés et restent dans le Vault. Les pièces jointes arrivent au jalon suivant.
+- **Réception** (à activer dans les réglages) : les notes modifiées, renommées ou mises à la corbeille dans Espace Chercheur ou sur un autre appareil sont appliquées ici. Un fichier modifié localement n'est jamais écrasé.
+- **Pièces jointes** (à activer dans les réglages) : PDF, Word, Excel, PowerPoint (sans macros), JPG, PNG, WebP et HEIC, 25 Mo au plus par fichier. Seuls partent les fichiers **cités par une note** et rangés dans un **dossier coché**. Un fichier cité mais rangé ailleurs, trop gros ou d'un autre type (SVG, audio, vidéo, canvas…) est signalé dans l'aperçu, jamais envoyé. Un fichier qui n'est plus cité reste dans Espace Chercheur.
+- **Aucune résolution silencieuse de conflit** : une note ou un fichier modifié des deux côtés est laissé intact, l'autre version est copiée à côté (« conflit Espace Chercheur … »), et vous choisissez la version à garder dans Espace Chercheur.
 
 ## Réseau et confidentialité
 
-- Le plugin ne contacte **que le serveur Espace Chercheur** que vous indiquez (`/api/v1/obsidian/…`). HTTPS obligatoire, sauf `http://localhost` pour le développement.
+- Le plugin contacte **le serveur Espace Chercheur** que vous indiquez (`/api/v1/obsidian/…`). HTTPS obligatoire, sauf `http://localhost` pour le développement.
+- **Deuxième adresse, seulement si les pièces jointes sont activées** : le contenu des fichiers passe directement par le stockage d'Espace Chercheur, hébergé par **Supabase** (`https://….supabase.co`). Le serveur donne pour chaque fichier une adresse signée temporaire ; aucun jeton de connexion n'est envoyé à cette adresse.
 - Un **compte Espace Chercheur** est nécessaire.
 - Les jetons sont rangés dans le trousseau d'Obsidian (`SecretStorage`), **jamais** dans `data.json` (qui vit dans le Vault et peut être synchronisé).
-- `data.json` ne contient ni jeton ni contenu de note : chemins, empreintes SHA-256, versions et historique local.
+- `data.json` ne contient ni jeton, ni contenu de note ou de fichier : chemins, empreintes SHA-256, versions et historique local.
 - Aucune télémétrie.
 
 ## Installation (test)
@@ -42,12 +43,13 @@ Copiez `manifest.json` et `main.js` dans `<Vault>/.obsidian/plugins/espace-cherc
 2. Dans le navigateur : connexion, puis **Autoriser la connexion**, puis **Ouvrir Obsidian**.
 3. Cochez les dossiers à importer, puis **Aperçu et import**.
 4. **Exporter** copie les notes d'Espace Chercheur dans le dossier d'export.
-5. Optionnel : activez **Envoyer automatiquement** et choisissez le sort des notes supprimées.
+5. Optionnel : activez **Envoyer automatiquement**, **Recevoir les modifications** et **Envoyer les pièces jointes**, et choisissez le sort des notes et fichiers supprimés.
 
 ## Développement
 
 ```bash
-npm test          # tests unitaires (chemins, PKCE, lots, export, file d'envoi)
+npm test          # tests unitaires (chemins, PKCE, lots, export, file d'envoi, pièces jointes)
+npm run gate      # porte F : Obsidian simulé, site et Supabase LOCAUX démarrés (dossier ../SearchSpace)
 npm run typecheck
 npm run dev       # construction continue
 ```

@@ -3,6 +3,7 @@ import { newKey, noteInScope } from "./auto-sync";
 import { readUtf8 } from "./collect";
 import { copyPath, planIncoming, type Known, type RemoteNote } from "./incoming";
 import { sha256Hex } from "./pkce";
+import { followRename } from "./remote-rename";
 import { enqueueChange } from "./sync-queue";
 import { ensureFolder, ensureVault, type Context } from "./transfer";
 
@@ -24,6 +25,8 @@ function knownFor(ctx: Context, noteId: string): Known | null {
 }
 
 async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveReport) {
+  const before = knownFor(ctx, remote.id);
+  if (before && (await followRename(ctx, before.path, remote, ctx.data.synced, ctx.data.queue, (p) => noteInScope(ctx.app, ctx.data, p)))) report.written.push(remote.relative_path);
   const known = knownFor(ctx, remote.id);
   const path = known?.path ?? remote.relative_path;
   const existing = ctx.app.vault.getAbstractFileByPath(path);
@@ -92,7 +95,7 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
         return;
       }
       settle(ctx, remote.id, action.path);
-      report.written.push(action.path);
+      if (!report.written.includes(action.path)) report.written.push(action.path);
       return;
     }
     case "conflict": {

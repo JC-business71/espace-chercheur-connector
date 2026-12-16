@@ -55,7 +55,9 @@ const CONFLICT_DETAIL: Record<string, string> = { path_taken: "nom déjà pris",
  */
 export async function sendQueue(ctx: Context, allowMassDelete: boolean): Promise<SendReport | "mass_delete"> {
   const report: SendReport = { succeeded: [], deleted: 0, kept: 0, conflicts: [], rejected: [] };
-  if (!allowMassDelete && ctx.data.deletePolicy !== "keep_remote" && deletionCount(ctx.data.queue) > MASS_DELETE_THRESHOLD) return "mass_delete";
+  // Notes et pièces jointes comptées ensemble.
+  const deletions = deletionCount(ctx.data.queue) + (ctx.data.attachments ? deletionCount(ctx.data.fileQueue) : 0);
+  if (!allowMassDelete && ctx.data.deletePolicy !== "keep_remote" && deletions > MASS_DELETE_THRESHOLD) return "mass_delete";
   if (ctx.data.queue.length === 0) return report;
 
   const vaultId = await ensureVault(ctx);
@@ -130,6 +132,9 @@ export async function sendQueue(ctx: Context, allowMassDelete: boolean): Promise
         // Conflit de contenu enregistré par le serveur : empreinte locale gardée
         // pour reconnaître, après la résolution, le fichier à remplacer.
         if (op.kind === "upsert" && result.conflict_id && result.note_id && op.hash) ctx.data.conflictHashes[result.note_id] = op.hash;
+        // Supprimée ici, modifiée ailleurs : elle reste dans Espace Chercheur et
+        // reviendra à la réception.
+        if (op.kind === "delete") delete ctx.data.synced[op.path];
       }
       else if (result.status === "rejected") report.rejected.push(op.path);
       else report.succeeded.push(op.path);
@@ -141,10 +146,13 @@ export async function sendQueue(ctx: Context, allowMassDelete: boolean): Promise
   return report;
 }
 
-/** Annule les suppressions en attente : les notes restent dans Espace Chercheur, sans lien. */
+/** Annule les suppressions en attente : notes et fichiers restent dans Espace Chercheur, sans lien. */
 export function dropDeletions(data: ConnectorData): number {
   const deletions = data.queue.filter((op) => op.kind === "delete");
   for (const op of deletions) delete data.synced[op.path];
   data.queue = data.queue.filter((op) => op.kind !== "delete");
-  return deletions.length;
+  const files = data.fileQueue.filter((op) => op.kind === "delete");
+  for (const op of files) delete data.fileSynced[op.path];
+  data.fileQueue = data.fileQueue.filter((op) => op.kind !== "delete");
+  return deletions.length + files.length;
 }

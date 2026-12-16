@@ -1,8 +1,11 @@
 import { requestUrl, type App } from "obsidian";
+import { isStorageUrl } from "./server-url";
 
-// Client de l'API Espace Chercheur (/api/v1/obsidian). Le plugin ne parle
-// qu'à Espace Chercheur, jamais directement à Supabase. Jetons rangés dans
-// SecretStorage (trousseau d'Obsidian), jamais dans data.json.
+// Client de l'API Espace Chercheur (/api/v1/obsidian). Seule exception : le
+// contenu des pièces jointes passe directement par le stockage (Supabase), à
+// une adresse signée que le serveur donne pour un seul fichier ; aucun jeton
+// n'y est envoyé. Jetons rangés dans SecretStorage (trousseau d'Obsidian),
+// jamais dans data.json.
 
 export class NotConnectedError extends Error {
   constructor(public readonly reason: "missing" | "expired" | "revoked") {
@@ -97,7 +100,7 @@ export class ApiClient {
       const response = await requestUrl({
         url: this.url(path),
         method,
-        headers: { Authorization: `Bearer ${token}`, "X-Plugin-Version": "0.3.1" },
+        headers: { Authorization: `Bearer ${token}`, "X-Plugin-Version": "0.4.0" },
         contentType: body === undefined ? undefined : "application/json",
         body: body === undefined ? undefined : JSON.stringify(body),
         throw: false,
@@ -117,6 +120,21 @@ export class ApiClient {
     if (result.status >= 400) throw new ApiError(result.status, typeof result.json.error === "string" ? result.json.error : "server_error");
     return result;
   }
+}
+
+/** Dépose un fichier à l'adresse signée (sans jeton). */
+export async function putFile(url: unknown, contentType: string, bytes: ArrayBuffer): Promise<void> {
+  if (!isStorageUrl(url)) throw new ApiError(500, "server_error");
+  const response = await requestUrl({ url, method: "PUT", contentType, body: bytes, throw: false });
+  if (response.status >= 400) throw new ApiError(response.status, "upload_failed");
+}
+
+/** Lit un fichier à l'adresse signée (sans jeton). */
+export async function getFile(url: unknown): Promise<ArrayBuffer> {
+  if (!isStorageUrl(url)) throw new ApiError(500, "server_error");
+  const response = await requestUrl({ url, method: "GET", throw: false });
+  if (response.status >= 400) throw new ApiError(response.status, "download_failed");
+  return response.arrayBuffer;
 }
 
 function parseJson(text: string): Json {

@@ -18,12 +18,12 @@ export class MassDeleteModal extends Modal {
     const { contentEl } = this;
     this.setTitle("Confirmer les suppressions");
     contentEl.createEl("p", {
-      text: `${plural(this.paths.length, "note supprimée", "notes supprimées")} dans Obsidian. Elles iront dans la corbeille d'Espace Chercheur (gardées 30 jours).`,
+      text: `${plural(this.paths.length, "élément supprimé", "éléments supprimés")} (notes ou fichiers) dans Obsidian. Ils iront dans la corbeille d'Espace Chercheur (gardés 30 jours).`,
     });
     const list = contentEl.createEl("ul");
     for (const path of this.paths.slice(0, 10)) list.createEl("li", { text: path });
     if (this.paths.length > 10) contentEl.createEl("p", { text: `… et ${this.paths.length - 10} autres.` });
-    contentEl.createEl("p", { text: "Rien n'est envoyé tant que vous n'avez pas choisi. « Garder » laisse ces notes dans Espace Chercheur." });
+    contentEl.createEl("p", { text: "Rien n'est envoyé tant que vous n'avez pas choisi. « Garder » les laisse dans Espace Chercheur." });
     new Setting(contentEl)
       .addButton((button) =>
         button.setButtonText("Garder dans Espace Chercheur").onClick(() => {

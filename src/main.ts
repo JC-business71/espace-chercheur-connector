@@ -2,6 +2,9 @@ import { debounce, Notice, Platform, Plugin, TFile, TFolder, type TAbstractFile 
 import { ApiClient, ApiError, NotConnectedError, TokenStore } from "./api";
 import { Association, PROTOCOL_ACTION } from "./auth";
 import { dropDeletions, newKey, noteInScope, reconcileVault, sendQueue, type SendReport } from "./auto-sync";
+import { collectFiles, emptyFileReport, fileInScope, receiveFiles, reconcileFiles, sendFiles, type FileReport } from "./files";
+import type { FilePlan } from "./file-plan";
+import { isAttachmentType } from "./paths";
 import { MassDeleteModal } from "./mass-delete-modal";
 import { receiveChanges, type ReceiveReport } from "./receive";
 import { PreviewModal } from "./preview-modal";
@@ -16,7 +19,8 @@ import { ensureVault, exportNotes, importNotes, preview, type Context } from "./
 // envoi automatique, optionnel, des modifications, renommages et suppressions
 // des dossiers choisis. Phase C (jalon J3b) : réception, optionnelle, des
 // modifications faites dans Espace Chercheur, conflits signalés par une copie,
-// résolus dans Espace Chercheur. Aucune télémétrie.
+// résolus dans Espace Chercheur. Jalon J3c : pièces jointes citées par les
+// notes, en option. Aucune télémétrie.
 
 const SEND_DELAY_MS = 10_000;
 const RETRY_INTERVAL_MS = 5 * 60_000;
@@ -91,6 +95,12 @@ export default class ConnectorPlugin extends Plugin {
       this.registerEvent(this.app.vault.on("modify", (file) => this.onVaultEvent(() => this.queueChange(file))));
       this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.onVaultEvent(() => this.queueRename(file, oldPath))));
       this.registerEvent(this.app.vault.on("delete", (file) => this.onVaultEvent(() => this.queueDelete(file))));
+      // Index des liens à jour : une note peut citer un fichier déjà présent.
+      this.registerEvent(
+        this.app.metadataCache.on("resolved", () => {
+          if (this.data.autoSync && this.data.attachments && this.isConnected()) this.scheduleSend();
+        }),
+      );
       if (this.data.autoSync && this.isConnected()) {
         this.needsReconcile = true;
         this.scheduleSend();
@@ -98,7 +108,7 @@ export default class ConnectorPlugin extends Plugin {
     });
     this.registerInterval(
       window.setInterval(() => {
-        if (this.data.autoSync && (this.data.queue.length > 0 || this.data.receive)) void this.sendCycle(false);
+        if (this.data.autoSync && (this.data.queue.length > 0 || this.data.fileQueue.length > 0 || this.data.receive)) void this.sendCycle(false);
       }, RETRY_INTERVAL_MS),
     );
   }
@@ -180,6 +190,7 @@ export default class ConnectorPlugin extends Plugin {
     }
     await this.exclusive(async () => {
       const result = await preview(this.context());
+      if (this.data.attachments) result.files = collectFiles(this.app, this.data);
       new PreviewModal(this.app, result, () => void this.runImport()).open();
     });
   }
@@ -192,6 +203,16 @@ export default class ConnectorPlugin extends Plugin {
       const summary = `Import : ${plural(report.created, "créée")}, ${plural(report.updated, "mise à jour", "mises à jour")}, ${plural(report.unchanged, "identique")}, ${plural(report.conflicts.length, "conflit")}, ${plural(report.rejected.length, "exclue")}.`;
       await this.record("import", summary);
       new Notice(report.conflicts.length > 0 ? `${summary} Notes en conflit : ${report.conflicts.slice(0, 5).join(", ")}.` : summary, 10000);
+      if (!this.data.attachments) return;
+      const files = emptyFileReport();
+      const progress = new Notice("Espace Chercheur : envoi des pièces jointes…", 0);
+      try {
+        const plan = await reconcileFiles(this.context(), true);
+        await sendFiles(this.context(), files, true, (done, total) => progress.setMessage(`Espace Chercheur : pièces jointes ${done}/${total}…`));
+        await this.recordFiles(files, plan.excluded.length);
+      } finally {
+        progress.hide();
+      }
     });
   }
 
@@ -226,9 +247,23 @@ export default class ConnectorPlugin extends Plugin {
 
   private queueRename(file: TAbstractFile, oldPath: string) {
     // Dossier renommé : Obsidian signale aussi chaque note qu'il contient.
-    if (file instanceof TFile && (oldPath.endsWith(".md") || file.extension === "md")) {
+    if (!(file instanceof TFile)) return;
+    if (this.data.attachments && (isAttachmentType(oldPath) || isAttachmentType(file.path))) {
+      const inScope = (path: string) => fileInScope(this.app, this.data, path);
+      // Un nouveau fichier n'est envoyé que s'il est cité : vérifié au rapprochement.
+      this.data.fileQueue = enqueueRename(this.data.fileQueue, this.data.fileSynced, oldPath, file.path, inScope, newKey).filter((op) => op.kind !== "upsert");
+      if (this.data.fileQueue.some((op) => op.kind === "rename" && op.path === file.path)) this.moveHeld(oldPath, file.path);
+    }
+    if (oldPath.endsWith(".md") || file.extension === "md") {
       this.data.queue = enqueueRename(this.data.queue, this.data.synced, oldPath, file.path, this.inScope, newKey);
     }
+  }
+
+  private moveHeld(from: string, to: string) {
+    const held = this.data.fileHeld[from];
+    if (!held) return;
+    this.data.fileHeld[to] = held;
+    delete this.data.fileHeld[from];
   }
 
   private queueDelete(file: TAbstractFile) {
@@ -275,6 +310,15 @@ export default class ConnectorPlugin extends Plugin {
     }
   }
 
+  /** Active ou coupe l'envoi des pièces jointes. */
+  async setAttachments(on: boolean) {
+    this.data.attachments = on;
+    this.data.fileHeld = {};
+    await this.saveSettings();
+    await this.pushFolderSettings();
+    if (on) void this.sendCycle(false);
+  }
+
   openConflicts() {
     window.open(`${this.data.serverUrl}/notes/obsidian`);
   }
@@ -307,14 +351,27 @@ export default class ConnectorPlugin extends Plugin {
     this.updateStatus();
     let report: SendReport | "mass_delete" | null = null;
     let received: ReceiveReport | null = null;
+    const files = emptyFileReport();
+    let excluded = 0;
     try {
+      // Avant tout rapprochement : un autre compte repart d'un suivi vide.
+      const previousVault = this.data.vaultId;
+      if ((await ensureVault(this.context())) !== previousVault) this.needsReconcile = true;
       if (this.needsReconcile) {
         await reconcileVault(this.context());
         this.needsReconcile = false;
       }
+      let plan: FilePlan | null = null;
+      if (this.data.attachments) plan = await reconcileFiles(this.context(), manual);
       report = await sendQueue(this.context(), allowMassDelete);
+      // Les notes d'abord : le serveur n'accepte que les fichiers qu'elles citent.
+      if (report !== "mass_delete" && plan) {
+        await sendFiles(this.context(), files);
+        if (manual) excluded = plan.excluded.length;
+      }
       if (report !== "mass_delete" && this.data.receive && Date.now() - this.lastPullAt >= PULL_MIN_INTERVAL_MS) {
         received = await receiveChanges(this.context());
+        if (this.data.attachments) await receiveFiles(this.context(), files);
         this.lastPullAt = Date.now();
       }
       this.data.lastError = null;
@@ -339,9 +396,29 @@ export default class ConnectorPlugin extends Plugin {
       this.askMassDelete();
       return;
     }
+    await this.recordFiles(files, excluded);
     if (report) await this.recordSend(report, manual);
     if (received) await this.recordReceive(received);
     this.updateStatus();
+  }
+
+  private async recordFiles(report: FileReport, excluded: number) {
+    // Un même conflit est vu à l'envoi puis à la réception : compté une fois.
+    report.conflicts = [...new Set(report.conflicts)];
+    const parts: string[] = [];
+    if (report.sent.length > 0) parts.push(plural(report.sent.length, "envoyée"));
+    if (report.written.length > 0) parts.push(plural(report.written.length, "reçue"));
+    if (report.deleted > 0) parts.push(plural(report.deleted, "mise à la corbeille", "mises à la corbeille"));
+    if (report.trashed.length > 0) parts.push(plural(report.trashed.length, "mise à la corbeille du Vault", "mises à la corbeille du Vault"));
+    if (report.kept > 0) parts.push(`${plural(report.kept, "supprimée ici mais gardée", "supprimées ici mais gardées")} dans Espace Chercheur`);
+    if (report.conflicts.length > 0) parts.push(plural(report.conflicts.length, "conflit"));
+    if (report.rejected.length > 0) parts.push(plural(report.rejected.length, "refusée"));
+    if (excluded > 0) parts.push(plural(excluded, "citée mais non envoyée (voir l'aperçu)", "citées mais non envoyées (voir l'aperçu)"));
+    if (parts.length === 0) return;
+    const summary = `Pièces jointes : ${parts.join(", ")}.`;
+    await this.record("envoi", summary);
+    const details = [...report.conflicts, ...report.rejected].slice(0, 5).join(", ");
+    if (details) new Notice(`Espace Chercheur — ${summary} Fichiers concernés : ${details}.`, 12000);
   }
 
   private async recordReceive(report: ReceiveReport) {
@@ -363,7 +440,8 @@ export default class ConnectorPlugin extends Plugin {
   }
 
   private askMassDelete() {
-    const paths = this.data.queue.filter((op) => op.kind === "delete").map((op) => op.path);
+    const queued = [...this.data.queue, ...(this.data.attachments ? this.data.fileQueue : [])];
+    const paths = queued.filter((op) => op.kind === "delete").map((op) => op.path);
     new MassDeleteModal(
       this.app,
       paths,
@@ -374,7 +452,7 @@ export default class ConnectorPlugin extends Plugin {
       () => {
         this.massPending = false;
         const kept = dropDeletions(this.data);
-        void this.record("envoi", `${plural(kept, "suppression annulée", "suppressions annulées")} : notes gardées dans Espace Chercheur.`);
+        void this.record("envoi", `${plural(kept, "suppression annulée", "suppressions annulées")} : rien n'est supprimé dans Espace Chercheur.`);
         void this.sendCycle(true);
       },
     ).open();
@@ -409,10 +487,10 @@ export default class ConnectorPlugin extends Plugin {
     if (this.busy) return "Espace Chercheur : envoi…";
     if (this.massPending) return "Espace Chercheur : suppressions à confirmer";
     if (!this.data.autoSync) return "Espace Chercheur : envoi manuel";
-    const pending = this.data.queue.length;
+    const pending = this.data.queue.length + (this.data.attachments ? this.data.fileQueue.length : 0);
     if (this.data.lastError) return `Espace Chercheur : hors ligne${pending > 0 ? `, ${pending} en attente` : ""}`;
     if (pending > 0) return `Espace Chercheur : ${pending} en attente`;
-    const conflicts = Math.max(Object.keys(this.data.conflictHashes).length, this.data.conflicts.length);
+    const conflicts = Math.max(Object.keys(this.data.conflictHashes).length, this.data.conflicts.length) + Object.keys(this.data.fileConflictHashes).length;
     if (conflicts > 0) return `Espace Chercheur : ${plural(conflicts, "conflit")}`;
     return this.data.lastSyncAt ? `Espace Chercheur : à jour · ${TIME.format(new Date(this.data.lastSyncAt))}` : "Espace Chercheur : à jour";
   }
