@@ -31,6 +31,7 @@ export default class ConnectorPlugin extends Plugin {
   private association!: Association;
   private busy = false;
   private statusEl: HTMLElement | null = null;
+  private settingsTab!: ConnectorSettingTab;
   /** Événements reçus pendant un envoi : appliqués après, dans l'ordre. */
   private deferred: (() => void)[] = [];
   private needsReconcile = false;
@@ -49,16 +50,19 @@ export default class ConnectorPlugin extends Plugin {
     this.api = new ApiClient(() => this.data.serverUrl, this.tokens, async (reason) => {
       this.data.connectionId = null;
       await this.record("deconnexion", reason === "revoked" ? "Appareil déconnecté depuis Espace Chercheur." : "Session expirée : reconnexion nécessaire.");
+      this.settingsTab.refresh();
       new Notice("Espace Chercheur : connexion perdue. Reconnectez cet appareil dans les réglages du plugin.");
     });
     this.association = new Association(this.api, this.tokens, () => this.data.serverUrl);
 
-    this.addSettingTab(new ConnectorSettingTab(this));
+    this.settingsTab = new ConnectorSettingTab(this);
+    this.addSettingTab(this.settingsTab);
     this.registerObsidianProtocolHandler(PROTOCOL_ACTION, async (params) => {
       const result = await this.association.complete(params, this.data.deviceLabel);
       if (result.status === "connected") {
         this.data.connectionId = result.connectionId;
         await this.record("connexion", `Appareil « ${this.data.deviceLabel} » associé.`);
+        this.settingsTab.refresh();
         new Notice("Espace Chercheur : appareil connecté. Choisissez les dossiers à importer dans les réglages du plugin.");
       } else if (result.status === "refused") {
         new Notice("Espace Chercheur : connexion refusée. Aucun accès n'a été donné.");

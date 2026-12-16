@@ -24,6 +24,11 @@ export class ConnectorSettingTab extends PluginSettingTab {
       .sort((a, b) => a.localeCompare(b));
   }
 
+  /** Réaffiche l'onglet s'il est ouvert : la connexion change hors de lui (retour du navigateur, révocation). */
+  refresh() {
+    if (this.containerEl.isConnected) this.display();
+  }
+
   override display() {
     const { containerEl } = this;
     const data = this.plugin.data;
