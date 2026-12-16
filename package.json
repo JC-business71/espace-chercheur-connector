@@ -1,6 +1,6 @@
 {
   "name": "espace-chercheur-connector",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Plugin Obsidian : connecte un Vault à Espace Chercheur (import et export manuels).",
   "license": "MIT",
