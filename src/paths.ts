@@ -34,3 +34,15 @@ export function isInFolder(path: string, folder: string): boolean {
 }
 
 export const MAX_NOTE_BYTES = 1_048_576;
+
+/** Pièces jointes acceptées (mêmes types que le serveur, qui contrôle le contenu réel). */
+const ATTACHMENT = /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|webp|heic)$/i;
+export const MAX_ATTACHMENT_BYTES = 26_214_400;
+
+export function isAttachmentType(path: string): boolean {
+  return ATTACHMENT.test(path);
+}
+
+export function isSafeAttachmentPath(path: string): boolean {
+  return path.length >= 5 && path.length <= 1024 && isAttachmentType(path) && !hasUnsafeSegments(path);
+}

@@ -5,6 +5,8 @@
 import type { QueuedOp } from "./sync-queue";
 
 export type SyncedNote = { noteId: string; version: number; hash: string };
+/** Pièce jointe synchronisée ; date et taille évitent de relire un fichier inchangé. */
+export type SyncedFile = SyncedNote & { mtime: number; size: number };
 export type ExportedNote = { hash: string; version: number };
 export type DeletePolicy = "keep_remote" | "trash_remote";
 export type PendingOperation = { path: string; hash: string; key: string; baseVersion: number | null };
@@ -21,6 +23,8 @@ export type ConnectorData = {
   /** Identité du Vault (non secrète), créée à la première ouverture. */
   vaultKey: string;
   vaultId: string | null;
+  /** Connexion pour laquelle `vaultId` a été vérifié auprès du serveur. */
+  vaultConnection: string | null;
   connectionId: string | null;
   /** Dossiers choisis (opt-in) ; jamais tout le Vault par défaut. */
   folders: string[];
@@ -49,6 +53,16 @@ export type ConnectorData = {
   conflictHashes: Record<string, string>;
   /** Conflits pour lesquels la copie « (conflit Espace Chercheur …) » existe déjà. */
   conflictCopied: Record<string, boolean>;
+  /** Envoi des pièces jointes citées par les notes, désactivé par défaut. */
+  attachments: boolean;
+  fileSynced: Record<string, SyncedFile>;
+  /** Renommages et suppressions de fichiers en attente (les envois sont recalculés). */
+  fileQueue: QueuedOp[];
+  filePullCursor: number;
+  /** Fichiers refusés ou en conflit : non renvoyés tant que leur contenu ne change pas. */
+  fileHeld: Record<string, { hash: string; reason: string }>;
+  fileConflictHashes: Record<string, string>;
+  fileConflictCopied: Record<string, boolean>;
   /** Dossiers et politique déjà transmis au serveur (évite un appel à chaque envoi). */
   foldersSent: string | null;
   history: HistoryEntry[];
@@ -63,6 +77,7 @@ export function defaultData(vaultKey: string): ConnectorData {
     deviceLabel: "",
     vaultKey,
     vaultId: null,
+    vaultConnection: null,
     connectionId: null,
     folders: [],
     exportFolder: "Espace Chercheur",
@@ -80,9 +95,23 @@ export function defaultData(vaultKey: string): ConnectorData {
     pullCursor: 0,
     conflictHashes: {},
     conflictCopied: {},
+    attachments: false,
+    fileSynced: {},
+    fileQueue: [],
+    filePullCursor: 0,
+    fileHeld: {},
+    fileConflictHashes: {},
+    fileConflictCopied: {},
     foldersSent: null,
     history: [],
   };
+}
+
+/** Autre Vault côté serveur (autre compte) : l'ancien suivi ne vaut plus rien. */
+export function resetSyncState(data: ConnectorData): void {
+  const fresh = defaultData(data.vaultKey);
+  const keys = ["synced", "exported", "exportCursor", "pending", "queue", "conflicts", "pullCursor", "conflictHashes", "conflictCopied", "fileSynced", "fileQueue", "filePullCursor", "fileHeld", "fileConflictHashes", "fileConflictCopied", "foldersSent"] as const;
+  Object.assign(data, Object.fromEntries(keys.map((key) => [key, fresh[key]])));
 }
 
 export function withHistory(history: HistoryEntry[], entry: Omit<HistoryEntry, "at">): HistoryEntry[] {

@@ -1,6 +1,6 @@
 {
   "name": "espace-chercheur-connector",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "Plugin Obsidian : connecte un Vault à Espace Chercheur (import et export manuels).",
   "license": "MIT",
@@ -9,7 +9,8 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "gate": "vitest run --config gate/vitest.config.mjs"
   },
   "devDependencies": {
     "@codemirror/state": "6.7.6",

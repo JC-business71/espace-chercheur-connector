@@ -3,9 +3,10 @@ import { ApiError, type ApiClient } from "./api";
 import { batches } from "./batch";
 import { collectNotes, readUtf8, type Collected } from "./collect";
 import { decideExport, exportPath } from "./export-plan";
+import type { FilePlan } from "./file-plan";
 import { isSafeNotePath } from "./paths";
 import { randomToken, sha256Hex } from "./pkce";
-import type { ConnectorData, PendingOperation } from "./settings";
+import { resetSyncState, type ConnectorData, type PendingOperation } from "./settings";
 
 // Phase A : aperçu, import des dossiers choisis, export manuel. Aucune
 // résolution silencieuse de conflit : une note modifiée des deux côtés est
@@ -23,22 +24,33 @@ export type Preview = {
   collected: Collected;
   statuses: Map<string, { status: PreviewStatus; reason?: string }>;
   totalBytes: number;
+  /** Pièces jointes citées ; null si leur envoi est désactivé. */
+  files: FilePlan | null;
 };
 
 /** Le serveur connaît-il le Vault et ses dossiers choisis ? Sinon, on les lui envoie. */
 export async function ensureVault(ctx: Context): Promise<string> {
-  if (!ctx.data.vaultId) {
+  // Vérifié à chaque nouvelle connexion : elle peut viser un autre compte, qui
+  // ne connaît ni ce Vault ni les versions suivies jusqu'ici.
+  if (!ctx.data.vaultId || ctx.data.vaultConnection !== ctx.data.connectionId) {
     const { json } = await ctx.api.call("POST", "/vaults", { vault_key: ctx.data.vaultKey, label: ctx.app.vault.getName().slice(0, 200) });
     const vault = json.vault as { id?: unknown } | undefined;
     if (typeof vault?.id !== "string") throw new ApiError(500, "server_error");
+    if (ctx.data.vaultId && ctx.data.vaultId !== vault.id) resetSyncState(ctx.data);
     ctx.data.vaultId = vault.id;
+    ctx.data.vaultConnection = ctx.data.connectionId;
     await ctx.save();
   }
   // Dossiers et politique de suppression : renvoyés seulement s'ils ont changé.
   const direction = ctx.data.autoSync && ctx.data.receive ? "two_way" : "import_only";
-  const key = JSON.stringify([ctx.data.folders, ctx.data.deletePolicy, direction]);
+  const key = JSON.stringify([ctx.data.folders, ctx.data.deletePolicy, direction, ctx.data.attachments]);
   if (ctx.data.foldersSent !== key) {
-    await ctx.api.call("PUT", `/vaults/${ctx.data.vaultId}/folders`, { folders: ctx.data.folders, delete_policy: ctx.data.deletePolicy, direction });
+    await ctx.api.call("PUT", `/vaults/${ctx.data.vaultId}/folders`, {
+      folders: ctx.data.folders,
+      delete_policy: ctx.data.deletePolicy,
+      direction,
+      include_attachments: ctx.data.attachments,
+    });
     ctx.data.foldersSent = key;
     await ctx.save();
   }
@@ -59,7 +71,7 @@ export async function preview(ctx: Context): Promise<Preview> {
       statuses.set(item.relative_path, { status: item.status, reason: item.reason });
     }
   }
-  return { collected, statuses, totalBytes: collected.notes.reduce((sum, note) => sum + note.size, 0) };
+  return { collected, statuses, totalBytes: collected.notes.reduce((sum, note) => sum + note.size, 0), files: null };
 }
 
 export type ImportReport = { created: number; updated: number; unchanged: number; conflicts: string[]; rejected: string[] };

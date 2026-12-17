@@ -145,7 +145,21 @@ export class ConnectorSettingTab extends PluginSettingTab {
           }),
       );
     new Setting(containerEl)
-      .setName("Note supprimée dans Obsidian")
+      .setName("Envoyer les pièces jointes")
+      .setDesc(
+        "PDF, Word, Excel, PowerPoint et images, 25 Mo au plus, cités par une note et rangés dans un dossier coché. Un fichier cité mais rangé ailleurs n'est pas envoyé : l'aperçu de l'import le signale. Le contenu passe directement par le stockage sécurisé d'Espace Chercheur (Supabase).",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(data.attachments)
+          .setDisabled(!connected || data.folders.length === 0)
+          .onChange(async (on) => {
+            await this.plugin.setAttachments(on);
+            this.display();
+          }),
+      );
+    new Setting(containerEl)
+      .setName("Note ou fichier supprimé dans Obsidian")
       .setDesc("Ce que devient sa version dans Espace Chercheur. Au-delà de 20 suppressions d'un coup, une confirmation est demandée.")
       .addDropdown((dropdown) =>
         dropdown
@@ -167,12 +181,12 @@ export class ConnectorSettingTab extends PluginSettingTab {
           this.display();
         }),
     );
-    const conflicted = Object.keys(data.conflictHashes).length;
+    const conflicted = Object.keys(data.conflictHashes).length + Object.keys(data.fileConflictHashes).length;
     if (conflicted > 0 || data.conflicts.length > 0) {
       new Setting(containerEl)
         .setName("Conflits")
         .setDesc(
-          `Notes modifiées des deux côtés : rien n'a été écrasé. Choisissez la version à garder dans Espace Chercheur ; elle arrivera ici à la synchronisation suivante.${data.conflicts.length > 0 ? ` Dernières notes concernées : ${data.conflicts.slice(0, 5).join(", ")}.` : ""}`,
+          `Notes ou fichiers modifiés des deux côtés : rien n'a été écrasé. Choisissez la version à garder dans Espace Chercheur ; elle arrivera ici à la synchronisation suivante.${data.conflicts.length > 0 ? ` Dernières notes concernées : ${data.conflicts.slice(0, 5).join(", ")}.` : ""}`,
         )
         .addButton((button) => button.setButtonText("Résoudre dans Espace Chercheur").onClick(() => this.plugin.openConflicts()));
     }

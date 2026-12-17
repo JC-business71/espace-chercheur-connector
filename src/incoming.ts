@@ -81,7 +81,7 @@ export function planIncoming({ remote, known, localHash, pending, conflictHash, 
   return { kind: "conflict", path };
 }
 
-const COPY = / \((conflit Espace Chercheur|version Obsidian) \d{2}-\d{2}-\d{4}\)( \d+)?\.md$/;
+const COPY = / \((conflit Espace Chercheur|version Obsidian) \d{2}-\d{2}-\d{4}\)( \d+)?\.[A-Za-z0-9]+$/;
 
 /** Copie créée par le plugin : jamais synchronisée. */
 export function isSyncCopy(path: string): boolean {
@@ -98,9 +98,10 @@ function stamp(date: Date): string {
  * suivi de « 2 », « 3 »… si le nom est déjà pris.
  */
 export function copyPath(path: string, kind: "conflit" | "version", date: Date, exists: (path: string) => boolean): string {
-  const base = path.replace(/\.md$/, "");
+  const extension = /\.[A-Za-z0-9]+$/.exec(path)?.[0] ?? "";
+  const base = path.slice(0, path.length - extension.length);
   const label = kind === "conflit" ? "conflit Espace Chercheur" : "version Obsidian";
-  let candidate = `${base} (${label} ${stamp(date)}).md`;
-  for (let n = 2; exists(candidate); n += 1) candidate = `${base} (${label} ${stamp(date)}) ${n}.md`;
+  let candidate = `${base} (${label} ${stamp(date)})${extension}`;
+  for (let n = 2; exists(candidate); n += 1) candidate = `${base} (${label} ${stamp(date)}) ${n}${extension}`;
   return candidate;
 }
