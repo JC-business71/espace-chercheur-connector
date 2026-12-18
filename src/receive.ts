@@ -12,7 +12,7 @@ import { ensureFolder, ensureVault, type Context } from "./transfer";
 // Un fichier modifié localement n'est jamais écrasé (copie de conflit à
 // côté) ; les suppressions vont dans la corbeille du Vault, jamais au-delà.
 
-export type ReceiveReport = { written: string[]; created: string[]; trashed: string[]; conflicts: string[]; kept: string[] };
+export type ReceiveReport = { written: string[]; created: string[]; trashed: string[]; conflicts: string[]; kept: string[]; failed: string[] };
 
 const PAGE = 50;
 const stripBom = (text: string) => text.replace(/^﻿/, "");
@@ -70,8 +70,17 @@ async function applyIncoming(ctx: Context, remote: RemoteNote, report: ReceiveRe
       if (remote.content === null) return;
       const slash = action.path.lastIndexOf("/");
       if (slash > 0) await ensureFolder(ctx.app, action.path.slice(0, slash));
+      // Enregistrée avant la création (l'événement « create » ne doit pas la
+      // renvoyer), oubliée si la création échoue : sinon le plugin la croirait
+      // supprimée ici et pourrait la mettre à la corbeille d'Espace Chercheur.
       remember();
-      await ctx.app.vault.create(action.path, remote.content);
+      try {
+        await ctx.app.vault.create(action.path, remote.content);
+      } catch {
+        delete ctx.data.synced[action.path];
+        report.failed.push(action.path);
+        return;
+      }
       settle(ctx, remote.id, action.path);
       report.created.push(action.path);
       return;
@@ -130,7 +139,7 @@ function settle(ctx: Context, noteId: string, path: string) {
 }
 
 export async function receiveChanges(ctx: Context): Promise<ReceiveReport> {
-  const report: ReceiveReport = { written: [], created: [], trashed: [], conflicts: [], kept: [] };
+  const report: ReceiveReport = { written: [], created: [], trashed: [], conflicts: [], kept: [], failed: [] };
   const vaultId = await ensureVault(ctx);
   for (;;) {
     const from = ctx.data.pullCursor;

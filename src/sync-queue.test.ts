@@ -34,6 +34,17 @@ describe("file d'envoi", () => {
     expect(enqueueRename(q, synced, "R/c.md", "R/a.md", inScope, k)).toEqual([]);
   });
 
+  it("renommée sous un nom refusé (« : », CON…) : ni renommage ni suppression", () => {
+    const k = keys();
+    const refused = (path: string) => path.includes(":");
+    const inScopeSafe = (path: string) => inScope(path) && !refused(path);
+    expect(enqueueRename([], synced, "R/a.md", "R/Q: a.md", inScopeSafe, k, refused)).toEqual([]);
+    // Renommage en attente puis nom refusé : l'attente est abandonnée.
+    let q = enqueueRename([], synced, "R/a.md", "R/b.md", inScopeSafe, k, refused);
+    q = enqueueRename(q, synced, "R/b.md", "R/Q: b.md", inScopeSafe, k, refused);
+    expect(q).toEqual([]);
+  });
+
   it("sortie des dossiers choisis = suppression ; note inconnue entrée = création", () => {
     const k = keys();
     expect(enqueueRename([], synced, "R/a.md", "Perso/a.md", inScope, k)).toEqual([{ kind: "delete", path: "R/a.md", key: "k1" }]);

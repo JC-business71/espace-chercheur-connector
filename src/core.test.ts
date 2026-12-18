@@ -12,6 +12,11 @@ describe("chemins", () => {
     "note refusée : %s",
     (p) => expect(isSafeNotePath(p)).toBe(false),
   );
+  it.each(["Q: plan.md", "a/b?.md", 'dit "oui".md', "a|b.md", "Dossier./n.md", "Dossier /n.md", "CON.md", "a/nul/b.md", "Lpt9.txt.md"])(
+    "nom impossible sous Windows ou Android, refusé : %s",
+    (p) => expect(isSafeNotePath(p)).toBe(false),
+  );
+  it.each(["Console.md", "aux-notes.md", "Notes v1.2/a.md"])("nom portable accepté : %s", (p) => expect(isSafeNotePath(p)).toBe(true));
   it.each(["", "Recherche", "A/B"])("dossier accepté : « %s »", (p) => expect(isSafeFolderPath(p)).toBe(true));
   it.each(["/A", "A/", ".git", "A/../B"])("dossier refusé : %s", (p) => expect(isSafeFolderPath(p)).toBe(false));
   it("dossiers choisis sans préfixe trompeur ; dossier d'export exclu", () => {
