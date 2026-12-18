@@ -2,7 +2,7 @@
 
 Plugin Obsidian qui relie des dossiers choisis d'un Vault à **Espace Chercheur**, l'espace numérique personnel des enseignants-chercheurs.
 
-> Version 0.4.0 — import et export manuels, **envoi automatique**, **réception** des modifications faites dans Espace Chercheur et **pièces jointes** citées par les notes. Les trois derniers sont optionnels et désactivés par défaut.
+> Version 0.4.1 — import et export manuels, **envoi automatique**, **réception** des modifications faites dans Espace Chercheur et **pièces jointes** citées par les notes. Les trois derniers sont optionnels et désactivés par défaut.
 
 ## Ce que fait le plugin
 
@@ -15,6 +15,7 @@ Plugin Obsidian qui relie des dossiers choisis d'un Vault à **Espace Chercheur*
 - **Export manuel** : copie des notes d'Espace Chercheur dans un dossier dédié du Vault (par défaut « Espace Chercheur »). Une copie modifiée localement n'est jamais écrasée.
 - **Réception** (à activer dans les réglages) : les notes modifiées, renommées ou mises à la corbeille dans Espace Chercheur ou sur un autre appareil sont appliquées ici. Un fichier modifié localement n'est jamais écrasé.
 - **Pièces jointes** (à activer dans les réglages) : PDF, Word, Excel, PowerPoint (sans macros), JPG, PNG, WebP et HEIC, 25 Mo au plus par fichier. Seuls partent les fichiers **cités par une note** et rangés dans un **dossier coché**. Un fichier cité mais rangé ailleurs, trop gros ou d'un autre type (SVG, audio, vidéo, canvas…) est signalé dans l'aperçu, jamais envoyé. Un fichier qui n'est plus cité reste dans Espace Chercheur.
+- **Noms portables** : une note ou un dossier dont le nom est impossible sous Windows ou Android (`: * ? " < > |`, point ou espace final, `CON`, `NUL`…) n'est pas envoyé ; l'aperçu le signale. Une note reçue que l'appareil ne sait pas créer est signalée et reste dans Espace Chercheur.
 - **Aucune résolution silencieuse de conflit** : une note ou un fichier modifié des deux côtés est laissé intact, l'autre version est copiée à côté (« conflit Espace Chercheur … »), et vous choisissez la version à garder dans Espace Chercheur.
 
 ## Réseau et confidentialité

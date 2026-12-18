@@ -1,8 +1,17 @@
 // Chemins d'un Vault : mêmes règles que le serveur Espace Chercheur (et que
 // sa base). Aucun chemin absolu, « .. », dossier caché (.obsidian, .trash),
-// barre oblique inverse ni caractère de contrôle.
+// barre oblique inverse ni caractère de contrôle ; et seulement des noms que
+// Windows et Android savent créer (ni « : * ? " < > | », ni point ou espace
+// final, ni nom réservé comme CON ou NUL).
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
+const NOT_PORTABLE = /[:*?"<>|]/;
+const ENDS_BADLY = /[. ]$/;
+const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+
+function unsafeSegment(segment: string): boolean {
+  return segment.startsWith(".") || NOT_PORTABLE.test(segment) || ENDS_BADLY.test(segment) || RESERVED.test(segment);
+}
 
 function hasUnsafeSegments(path: string): boolean {
   return (
@@ -10,7 +19,7 @@ function hasUnsafeSegments(path: string): boolean {
     path.includes("//") ||
     path.includes("\\") ||
     CONTROL.test(path) ||
-    path.split("/").some((segment) => segment.startsWith("."))
+    path.split("/").some(unsafeSegment)
   );
 }
 

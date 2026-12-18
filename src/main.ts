@@ -4,7 +4,7 @@ import { Association, PROTOCOL_ACTION } from "./auth";
 import { dropDeletions, newKey, noteInScope, reconcileVault, sendQueue, type SendReport } from "./auto-sync";
 import { collectFiles, emptyFileReport, fileInScope, receiveFiles, reconcileFiles, sendFiles, type FileReport } from "./files";
 import type { FilePlan } from "./file-plan";
-import { isAttachmentType } from "./paths";
+import { isAttachmentType, isSafeNotePath } from "./paths";
 import { MassDeleteModal } from "./mass-delete-modal";
 import { receiveChanges, type ReceiveReport } from "./receive";
 import { PreviewModal } from "./preview-modal";
@@ -255,7 +255,13 @@ export default class ConnectorPlugin extends Plugin {
       if (this.data.fileQueue.some((op) => op.kind === "rename" && op.path === file.path)) this.moveHeld(oldPath, file.path);
     }
     if (oldPath.endsWith(".md") || file.extension === "md") {
-      this.data.queue = enqueueRename(this.data.queue, this.data.synced, oldPath, file.path, this.inScope, newKey);
+      const refused = (path: string) => path.endsWith(".md") && !isSafeNotePath(path);
+      this.data.queue = enqueueRename(this.data.queue, this.data.synced, oldPath, file.path, this.inScope, newKey, refused);
+      if (refused(file.path) && this.data.synced[oldPath]) {
+        // Plus suivie ici ; l'ancienne version reste dans Espace Chercheur.
+        delete this.data.synced[oldPath];
+        new Notice(`Espace Chercheur — « ${file.name} » : ce nom ne peut pas être créé sous Windows ou Android (« : * ? " < > | », point final, CON…). La note n'est plus synchronisée ; sa version précédente reste dans Espace Chercheur.`, 15000);
+      }
     }
   }
 
@@ -428,9 +434,16 @@ export default class ConnectorPlugin extends Plugin {
     if (report.trashed.length > 0) parts.push(plural(report.trashed.length, "mise à la corbeille du Vault", "mises à la corbeille du Vault"));
     if (report.kept.length > 0) parts.push(plural(report.kept.length, "supprimée dans Espace Chercheur mais gardée (modifiée ici)", "supprimées dans Espace Chercheur mais gardées (modifiées ici)"));
     if (report.conflicts.length > 0) parts.push(plural(report.conflicts.length, "conflit"));
+    if (report.failed.length > 0) parts.push(plural(report.failed.length, "impossible à créer sur cet appareil", "impossibles à créer sur cet appareil"));
     if (parts.length === 0) return;
     const summary = `Réception : ${parts.join(", ")}.`;
     await this.record("reception", summary);
+    if (report.failed.length > 0) {
+      new Notice(
+        `Espace Chercheur — ${plural(report.failed.length, "note n'a pas pu être créée", "notes n'ont pas pu être créées")} ici (nom refusé par l'appareil ou fichier déjà présent sous une autre casse). Elles restent dans Espace Chercheur : ${report.failed.slice(0, 5).join(", ")}.`,
+        15000,
+      );
+    }
     if (report.conflicts.length > 0) {
       new Notice(
         `Espace Chercheur — ${summary} Vos fichiers sont intacts ; une copie « (conflit Espace Chercheur …) » montre l'autre version. Résolvez dans Espace Chercheur (commande « Résoudre les conflits »). Notes : ${report.conflicts.slice(0, 5).join(", ")}.`,

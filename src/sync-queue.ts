@@ -22,7 +22,11 @@ export function enqueueChange(queue: QueuedOp[], path: string, newKey: KeyFactor
   return [...queue, { kind: "upsert", path, key: newKey() }];
 }
 
-/** Renommage ou déplacement. `inScope` dit si le chemin est dans les dossiers choisis. */
+/**
+ * Renommage ou déplacement. `inScope` dit si le chemin est dans les dossiers
+ * choisis ; `refused` si le nouveau nom est impossible ailleurs (« : », CON…) :
+ * la note est alors gardée telle quelle dans Espace Chercheur, jamais supprimée.
+ */
 export function enqueueRename(
   queue: QueuedOp[],
   synced: Synced,
@@ -30,6 +34,7 @@ export function enqueueRename(
   to: string,
   inScope: (path: string) => boolean,
   newKey: KeyFactory,
+  refused: (path: string) => boolean = () => false,
 ): QueuedOp[] {
   const toInScope = inScope(to);
   let next: QueuedOp[] = [];
@@ -56,6 +61,8 @@ export function enqueueRename(
     if (toInScope) {
       if (original !== to) next.push({ kind: "rename", from: original, path: to, key: newKey() });
       if (moved) next.push(moved);
+    } else if (refused(to)) {
+      // Nom refusé : rien n'est envoyé (ni renommage ni suppression).
     } else {
       // Sortie des dossiers choisis : traitée comme une suppression.
       next.push({ kind: "delete", path: original, key: newKey() });

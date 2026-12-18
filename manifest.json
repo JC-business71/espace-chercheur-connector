@@ -1,7 +1,7 @@
 {
   "id": "espace-chercheur-connector",
   "name": "Espace Chercheur Connector",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minAppVersion": "1.11.4",
   "description": "Connect chosen folders of your vault to Espace Chercheur: preview, import and manual export of Markdown notes.",
   "author": "Espace Chercheur",
